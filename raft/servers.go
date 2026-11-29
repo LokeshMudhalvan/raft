@@ -1,5 +1,17 @@
 package raft
 
+import "time"
+
+const (
+	Follower ServerState = iota
+	Candidate
+	Leader
+	// DefaultElectionTimeout represents the default minimum election timeout
+	DefaultElectionTimeout int64 = 150
+)
+
+type ServerState int
+
 type LogEntry struct {
 	Command any
 	Term    uint64
@@ -18,8 +30,14 @@ type Server struct {
 	peers []string
 	// Transport server exposed by raft server
 	transport Transport
-	// Storage used to persist the persistent state
-	storage Storage
+	// logStorage used to persist the log entries
+	logStorage Storage
+	// stateStorage used to persist the persistent state
+	stateStorage Storage
+	// Current server state: leader, candidate or follower
+	state ServerState
+	// Duration without a heartbeat to turn into a candidate
+	electionTimeout time.Duration
 }
 
 type persistentServerState struct {
@@ -41,14 +59,44 @@ type leaderVolatileState struct {
 	matchIndex []uint64
 }
 
-func NewServer(id string, peers []string, storage Storage, transport Transport) *Server {
-	return &Server{
+type ServerOption func(*Server)
+
+// WithMinimumElectionTimeout allows to pass in the minimum value for the election timeout.
+// Computed election timeout value is a random number in the range [T, 2T], where T is the minimum timeout value.
+//
+// Parameters:
+//
+//	timeout: refers to minimum election time in ms
+func WithMinimumElectionTimeout(timeout int64) ServerOption {
+	return func(s *Server) {
+		s.electionTimeout = randomizedElectionTimeout(timeout)
+	}
+}
+
+// TODO: restore persistent state from storage
+func NewServer(
+	id string,
+	peers []string,
+	logStorage Storage,
+	stateStorage Storage,
+	transport Transport,
+	opts ...ServerOption,
+) *Server {
+	s := &Server{
 		id:              id,
 		peers:           peers,
 		persistentState: &persistentServerState{},
 		volatileState:   &volatileServerState{},
-		leaderState:     &leaderVolatileState{},
 		transport:       transport,
-		storage:         storage,
+		stateStorage:    stateStorage,
+		logStorage:      logStorage,
+		state:           Follower,
+		electionTimeout: randomizedElectionTimeout(DefaultElectionTimeout),
 	}
+
+	for _, opt := range opts {
+		opt(s)
+	}
+
+	return s
 }

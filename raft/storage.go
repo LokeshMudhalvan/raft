@@ -1,6 +1,6 @@
 package raft
 
 type Storage interface {
-	Set()
-	Get()
+	Set(data []byte, isDelete bool) error
+	Get() ([]byte, error)
 }
